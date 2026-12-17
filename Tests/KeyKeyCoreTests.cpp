@@ -2691,6 +2691,10 @@ int main(int argc, char* argv[]) {
         Expect(key(VK_OEM_4).committedText == L"\u300C", "MS opening quote");
         ks[VK_CONTROL] = 128;
         Expect(key(VK_OEM_PERIOD).committedText == L"\u3002", "MS Ctrl period");
+        Expect(!session->handleVirtualKey(VK_OEM_2, 0, ks, false, true).handled, "Pass Ctrl+/ through");
+        ks[VK_SHIFT] = 128;
+        Expect(session->handleVirtualKey(VK_OEM_2, 0, ks, false, true).handled, "Claim MS Ctrl+?");
+        Expect(key(VK_OEM_2).committedText == L"\uFF1F", "MS Ctrl question mark");
     }
     {
         std::filesystem::path parityUser = tempUser / "CoreKeyKeyParity";

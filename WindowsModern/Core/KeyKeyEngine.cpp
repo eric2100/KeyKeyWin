@@ -1999,6 +1999,11 @@ bool KeyKeyEngineSession::shouldPassThroughWhenIdle(UINT vk, bool ctrl, bool alt
             return !(m_runtime && m_runtime->m_appearance.toggleInputMethodWithCtrlBackslash);
         }
         if (vk == '0' || vk == '1' || vk == '9') return false;
+        // Only claim Ctrl+? when the configured punctuation mode handles it.
+        if (vk == VK_OEM_2 && shift && !isAlphanumericMode() &&
+            m_runtime && m_runtime->m_appearance.oneKeyTrigger == "msctrl") {
+            return false;
+        }
         if (!isAlphanumericMode() &&
             (vk == VK_OEM_COMMA || vk == VK_OEM_PERIOD || vk == VK_OEM_1 ||
              vk == VK_OEM_7 || vk == VK_OEM_4 || vk == VK_OEM_6)) {
