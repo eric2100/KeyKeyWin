@@ -1800,6 +1800,8 @@ namespace KeyKeyPreferences
             _cmbOneKeyTrigger.Items.AddRange(new object[]
             {
                 new KeyValuePair<string, string>("", T("（停用）", "（禁用）", "(Disabled)")),
+                new KeyValuePair<string, string>("msctrl", T("微軟注音標點（反引號及 Ctrl）", "微软注音标点（反引号及 Ctrl）", "Bopomofo punctuation + Ctrl")),
+                new KeyValuePair<string, string>("ms", T("微軟注音標點（反引號）", "微软注音标点（反引号）", "Microsoft Bopomofo punctuation")),
                 new KeyValuePair<string, string>("`", T("` (反引號，按兩次輸出 `)", "` (反引号，按两次输出 `)", "` (Backtick, press twice for `)")),
                 new KeyValuePair<string, string>("~", T("~ (波浪號)", "~ (波浪号)", "~ (Tilde)"))
             });

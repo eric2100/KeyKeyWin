@@ -2671,6 +2671,28 @@ int main(int argc, char* argv[]) {
     //     - Cangjie UseOverrideTable (mixedwidth / halfwidth) & CP950 BIG-5 filtering
     //     - Deduplicated 18 symbol categories + UserCannedMessages.txt (Label\tValue)
     {
+        auto dir = tempUser / "MicrosoftPunctuation";
+        std::filesystem::create_directories(dir);
+        std::ofstream(dir / "com.keykeywin.KeyKey.plist")
+            << R"(<plist version="1.0"><dict><key>PrimaryInputMethod</key><string>SmartMandarin</string><key>OneKeyTriggerKey</key><string>msctrl</string></dict></plist>)";
+        KeyKeyEngineRuntime rtMS(dataDir, dir.wstring(), "zh_TW", false);
+        auto session = rtMS.createSession();
+        session->activate();
+        BYTE ks[256] = {};
+        auto key = [&](UINT vk) { return session->handleVirtualKey(vk, 0, ks, false, false); };
+        Expect(key(VK_OEM_3).composingText == L"`", "MS prefix");
+        Expect(key(VK_OEM_COMMA).committedText == L"\uFF0C", "MS comma");
+        key(VK_OEM_3);
+        ks[VK_SHIFT] = 128;
+        Expect(key(VK_OEM_2).committedText == L"\uFF1F", "MS shifted question mark");
+        ks[VK_SHIFT] = 0;
+        key(VK_OEM_3);
+        key(VK_DOWN);
+        Expect(key(VK_OEM_4).committedText == L"\u300C", "MS opening quote");
+        ks[VK_CONTROL] = 128;
+        Expect(key(VK_OEM_PERIOD).committedText == L"\u3002", "MS Ctrl period");
+    }
+    {
         std::filesystem::path parityUser = tempUser / "CoreKeyKeyParity";
         std::filesystem::path parityGen = parityUser / "DataTables" / "Generic";
         std::filesystem::create_directories(parityGen, ec);

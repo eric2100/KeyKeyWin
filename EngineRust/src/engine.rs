@@ -1341,6 +1341,8 @@ impl EngineRuntime {
             None => "g".to_string(),
         };
         app.one_key_trigger = match root.get_str("OneKeyTriggerKey") {
+            Some("ms") => "ms".into(),
+            Some("msctrl") => "msctrl".into(),
             Some(s) => {
                 if s.eq_ignore_ascii_case("none") || s.is_empty() {
                     String::new()
@@ -1937,7 +1939,7 @@ impl EngineSession {
         if self.eval_mode {
             return self.eval_expr.clone();
         }
-        if self.one_key_mode {
+        if self.one_key_mode && self.smart.is_empty() {
             return String::new();
         }
         let raw = if !self.smart.is_empty() {
@@ -2351,6 +2353,19 @@ impl EngineSession {
             let handled = self.handle_one_key(rt, key_code, ov_modifiers);
             return self.snapshot(rt, handled);
         }
+        // Between completed Mandarin syllables the punctuation prefix is a
+        // temporary reading. Do not interrupt a partial syllable or candidate list.
+        let ms_inline = self.active_im == "SmartMandarin"
+            && !self.smart.is_empty() && self.bpmf.is_empty()
+            && !self.smart.is_marking()
+            && matches!(rt.appearance.one_key_trigger.as_str(), "ms" | "msctrl");
+        if ctrl && !alt && (!self.is_composing() || ms_inline) && !self.candidates.is_visible()
+            && rt.appearance.one_key_trigger == "msctrl"
+            && matches!(key_code, 33 | 39 | 44 | 46 | 58 | 59 | 63 | 91 | 93)
+        {
+            let handled = self.handle_one_key(rt, key_code, ov_modifiers & !MOD_CTRL);
+            return self.snapshot(rt, handled);
+        }
         if ctrl && !alt && !shift && key_code == b'9' as u32 && !self.is_composing() {
             self.eval_mode = true;
             self.eval_expr.clear();
@@ -2377,12 +2392,12 @@ impl EngineSession {
         // Offline-first `一點通` (`OneKey`, disabled by default; opt-in via OneKeyTriggerKey) when idle
         if !ctrl
             && !alt
-            && !self.is_composing()
+            && (!self.is_composing() || ms_inline)
             && !self.candidates.is_visible()
             && !rt.appearance.one_key_trigger.is_empty()
         {
             let trig_backtick =
-                rt.appearance.one_key_trigger == "`" && !shift && key_code == b'`' as u32;
+                matches!(rt.appearance.one_key_trigger.as_str(), "`" | "ms" | "msctrl") && !shift && key_code == b'`' as u32;
             let trig_tilde = rt.appearance.one_key_trigger == "~"
                 && shift
                 && (key_code == b'~' as u32 || key_code == b'`' as u32);
@@ -2390,7 +2405,9 @@ impl EngineSession {
                 self.one_key_mode = true;
                 self.one_key_input.clear();
                 self.one_key_locked = false;
-                self.refresh_one_key_candidates(rt);
+                if !matches!(rt.appearance.one_key_trigger.as_str(), "ms" | "msctrl") {
+                    self.refresh_one_key_candidates(rt);
+                }
                 self.state_changed = true;
                 return self.snapshot(rt, true);
             }
@@ -2473,6 +2490,43 @@ impl EngineSession {
         } else {
             rt.appearance.one_key_trigger.as_str()
         };
+
+        if matches!(trigger, "ms" | "msctrl") {
+            if key_code == KEY_DOWN && !ctrl && !alt {
+                if self.one_key_input.len() >= 5 { self.one_key_input.clear(); }
+                else { self.one_key_input.push('v'); }
+                self.state_changed = true;
+                return true;
+            }
+            let index = self.one_key_input.len();
+            self.one_key_input.clear();
+            self.one_key_mode = false;
+            self.state_changed = true;
+            if key_code == KEY_ESC || key_code == KEY_BACKSPACE { return true; }
+            if ctrl || alt || !(32..=126).contains(&key_code) { return false; }
+            let ch = key_code as u8 as char;
+            let choices = match ch {
+                '[' => "［「『〖【〔", ']' => "］」』〗】〕",
+                '<' => "＜〈《", '>' => "＞〉》", '.' => "。‧．",
+                '-' => "－…→←—", '"' => "＂“”", '\'' => "、＇‘’",
+                '`' => "`", ' ' => "　", _ => "",
+            };
+            let out = if !choices.is_empty() {
+                choices.chars().nth(index % choices.chars().count()).unwrap()
+            } else if ch.is_ascii_punctuation() || ch.is_ascii_digit() {
+                char::from_u32(key_code + 0xfee0).unwrap()
+            } else {
+                if self.smart.is_empty() {
+                    self.finalize_commit(rt, &format!("`{ch}"));
+                } else {
+                    self.insert_or_commit_passthrough_char(rt, '`');
+                    self.insert_or_commit_passthrough_char(rt, ch);
+                }
+                return true;
+            };
+            self.insert_or_commit_passthrough_char(rt, out);
+            return true;
+        }
 
         // Double-trigger passthrough (`` `` `` -> literal `` ` ``, `~~` -> literal `~`)
         if !ctrl
@@ -5545,13 +5599,15 @@ impl EngineSession {
             snap.reading_range_utf16 = (0, snap.cursor_index_utf16);
             snap.solid_highlight_ranges
                 .push((0, snap.cursor_index_utf16));
-        } else if self.one_key_mode {
-            let trig = if rt.appearance.one_key_trigger.is_empty() {
+        } else if self.one_key_mode && self.smart.is_empty() {
+            let trig = if matches!(rt.appearance.one_key_trigger.as_str(), "" | "ms" | "msctrl") {
                 "`"
             } else {
                 rt.appearance.one_key_trigger.as_str()
             };
-            snap.composing_text = format!("{trig}{}", self.one_key_input);
+            snap.composing_text = if matches!(rt.appearance.one_key_trigger.as_str(), "ms" | "msctrl") {
+                format!("`{}", "↓".repeat(self.one_key_input.len()))
+            } else { format!("{trig}{}", self.one_key_input) };
             snap.cursor_index_utf16 = snap.composing_text.encode_utf16().count();
             snap.reading_range_utf16 = (0, snap.cursor_index_utf16);
             snap.solid_highlight_ranges
@@ -5573,7 +5629,11 @@ impl EngineSession {
             snap.cursor_index_utf16 = cursor_u16;
             snap.solid_highlight_ranges = highlights;
         } else if self.active_im == "SmartMandarin" {
-            let active_reading = self.bpmf.composed_string();
+            let active_reading = if self.one_key_mode {
+                format!("`{}", "↓".repeat(self.one_key_input.len()))
+            } else {
+                self.bpmf.composed_string()
+            };
             let reading_u16 = active_reading.encode_utf16().count();
             let (text, cursor_u16, highlights) = self.smart.build_utf16_view(&active_reading);
             if reading_u16 > 0 {
@@ -6284,6 +6344,45 @@ mod tests {
         assert!(!after_del.candidates.contains(&"你好".to_string()));
         sess.clear();
 
+        fs::write(
+            user_dir.join("com.keykeywin.KeyKey.plist"),
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict><key>PrimaryInputMethod</key><string>SmartMandarin</string><key>OneKeyTriggerKey</key><string>ms</string></dict></plist>\n",
+        )
+        .unwrap();
+        rt.check_and_reload_config_if_needed(true, false);
+        for (key, expected) in [(',', "，"), ('.', "。"), ('\'', "、"), ('?', "？"), ('`', "`"), ('[', "［")] {
+            let start = sess.handle_ov_key(&mut rt, 96, 0, "");
+            assert!(start.handled && !start.candidate_visible);
+            assert_eq!(sess.handle_ov_key(&mut rt, key as u32, 0, "").committed_text, expected);
+        }
+        sess.handle_ov_key(&mut rt, 96, 0, "");
+        sess.handle_ov_key(&mut rt, KEY_DOWN, 0, "");
+        assert_eq!(sess.handle_ov_key(&mut rt, 91, 0, "").committed_text, "「");
+        sess.handle_ov_key(&mut rt, 96, 0, "");
+        assert!(sess.handle_ov_key(&mut rt, KEY_ESC, 0, "").composing_text.is_empty());
+        rt.appearance.one_key_trigger = "msctrl".into();
+        assert_eq!(sess.handle_ov_key(&mut rt, 44, MOD_CTRL, "").committed_text, "，");
+        for b in b"su3" { sess.handle_ov_key(&mut rt, *b as u32, 0, ""); }
+        let prefix = sess.handle_ov_key(&mut rt, 96, 0, "");
+        assert_eq!(prefix.composing_text, "你`");
+        assert!(prefix.committed_text.is_empty());
+        let comma = sess.handle_ov_key(&mut rt, 44, 0, "");
+        assert_eq!(comma.composing_text, "你，");
+        assert!(comma.committed_text.is_empty());
+        for b in b"cl3" { sess.handle_ov_key(&mut rt, *b as u32, 0, ""); }
+        assert_eq!(sess.handle_ov_key(&mut rt, KEY_RETURN, 0, "").committed_text, "你，好");
+        rt.appearance.one_key_trigger = "ms".into();
+        for b in b"cl3cl3" { sess.handle_ov_key(&mut rt, *b as u32, 0, ""); }
+        sess.handle_ov_key(&mut rt, KEY_LEFT, 0, "");
+        sess.handle_ov_key(&mut rt, 96, 0, "");
+        assert_eq!(sess.residue_composing_text(&rt), "好好");
+        assert_eq!(sess.handle_ov_key(&mut rt, KEY_ESC, 0, "").composing_text, "好好");
+        sess.handle_ov_key(&mut rt, 96, 0, "");
+        let mid = sess.handle_ov_key(&mut rt, 44, 0, "");
+        assert_eq!(mid.composing_text, "好，好");
+        assert_eq!(mid.cursor_index_utf16, 2);
+        assert_eq!(sess.handle_ov_key(&mut rt, KEY_BACKSPACE, 0, "").composing_text, "好好");
+        sess.handle_ov_key(&mut rt, KEY_RETURN, 0, "");
         // 5. Offline OneKey (opt-in via OneKeyTriggerKey=`): zero ROC/NTD dates/currency, Hong Kong DD/MM/YYYY + 港幣, double-backtick, calculator, Unicode, reverse lookup
         fs::write(
             user_dir.join("com.keykeywin.KeyKey.plist"),
