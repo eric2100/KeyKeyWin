@@ -1456,7 +1456,12 @@ function Remove-KeyKeyInstallTree {
     if ($sameVolume) {
         $lockedFiles = @(Get-ChildItem -LiteralPath $fullInstall -Recurse -File -Force -ErrorAction SilentlyContinue)
         if ($lockedFiles.Count -gt 0) {
-            $quarantineDir = New-KeyKeyProtectedQuarantineDir -BaseDir $effectiveQBase -ApplyAdminOnlyAcl $ApplyAdminAcl
+            try {
+                $quarantineDir = New-KeyKeyProtectedQuarantineDir -BaseDir $effectiveQBase -ApplyAdminOnlyAcl $ApplyAdminAcl
+            } catch {
+                Write-Warning "Cannot create quarantine under '$effectiveQBase'. Falling back to reboot cleanup: $_"
+                $lockedFiles = @()
+            }
             $fileIdx = 0
             foreach ($lf in $lockedFiles) {
                 if (-not (Test-Path -LiteralPath $lf.FullName)) { continue }
@@ -1469,7 +1474,7 @@ function Remove-KeyKeyInstallTree {
                 }
             }
             if ($quarantinedFiles.Count -eq 0) {
-                Remove-Item -LiteralPath $quarantineDir -Force -ErrorAction SilentlyContinue
+                if ($quarantineDir) { Remove-Item -LiteralPath $quarantineDir -Force -ErrorAction SilentlyContinue }
                 $quarantineDir = ""
             } else {
                 # Now that mapped binaries have been moved out of $fullInstall, sweep empty subfolders and root.

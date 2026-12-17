@@ -1864,6 +1864,8 @@ pub struct EngineSession {
     eval_mode: bool,
     eval_expr: String,
     one_key_mode: bool,
+    // A settings reload must not reinterpret a command already in progress.
+    active_one_key_trigger: &'static str,
     one_key_input: String,
     one_key_locked: bool,
     candidates: CandidateState,
@@ -1894,6 +1896,7 @@ impl EngineSession {
             eval_mode: false,
             eval_expr: String::new(),
             one_key_mode: false,
+            active_one_key_trigger: "",
             one_key_input: String::new(),
             one_key_locked: false,
             candidates: CandidateState::None,
@@ -2402,6 +2405,12 @@ impl EngineSession {
                 && shift
                 && (key_code == b'~' as u32 || key_code == b'`' as u32);
             if trig_backtick || trig_tilde {
+                self.active_one_key_trigger = match rt.appearance.one_key_trigger.as_str() {
+                    "ms" => "ms",
+                    "msctrl" => "msctrl",
+                    "~" => "~",
+                    _ => "`",
+                };
                 self.one_key_mode = true;
                 self.one_key_input.clear();
                 self.one_key_locked = false;
@@ -2485,7 +2494,9 @@ impl EngineSession {
     ) -> bool {
         let ctrl = (ov_modifiers & MOD_CTRL) != 0;
         let alt = (ov_modifiers & (MOD_ALT | MOD_OPT)) != 0;
-        let trigger = if rt.appearance.one_key_trigger.is_empty() {
+        let trigger = if self.one_key_mode {
+            self.active_one_key_trigger
+        } else if rt.appearance.one_key_trigger.is_empty() {
             "`"
         } else {
             rt.appearance.one_key_trigger.as_str()
@@ -2503,7 +2514,12 @@ impl EngineSession {
             self.one_key_mode = false;
             self.state_changed = true;
             if key_code == KEY_ESC || key_code == KEY_BACKSPACE { return true; }
-            if ctrl || alt || !(32..=126).contains(&key_code) { return false; }
+            if ctrl || alt || !(32..=126).contains(&key_code) {
+                if self.active_im == "SmartMandarin" && !self.smart.is_empty() {
+                    return self.handle_smart_mandarin_key(rt, key_code, ov_modifiers);
+                }
+                return false;
+            }
             let ch = key_code as u8 as char;
             let choices = match ch {
                 '[' => "［「『〖【〔", ']' => "］」』〗】〕",
@@ -5600,12 +5616,12 @@ impl EngineSession {
             snap.solid_highlight_ranges
                 .push((0, snap.cursor_index_utf16));
         } else if self.one_key_mode && self.smart.is_empty() {
-            let trig = if matches!(rt.appearance.one_key_trigger.as_str(), "" | "ms" | "msctrl") {
+            let trig = if matches!(self.active_one_key_trigger, "" | "ms" | "msctrl") {
                 "`"
             } else {
-                rt.appearance.one_key_trigger.as_str()
+                self.active_one_key_trigger
             };
-            snap.composing_text = if matches!(rt.appearance.one_key_trigger.as_str(), "ms" | "msctrl") {
+            snap.composing_text = if matches!(self.active_one_key_trigger, "ms" | "msctrl") {
                 format!("`{}", "↓".repeat(self.one_key_input.len()))
             } else { format!("{trig}{}", self.one_key_input) };
             snap.cursor_index_utf16 = snap.composing_text.encode_utf16().count();
@@ -6383,6 +6399,20 @@ mod tests {
         assert_eq!(mid.cursor_index_utf16, 2);
         assert_eq!(sess.handle_ov_key(&mut rt, KEY_BACKSPACE, 0, "").composing_text, "好好");
         sess.handle_ov_key(&mut rt, KEY_RETURN, 0, "");
+        for &key in b"su3" {
+            sess.handle_ov_key(&mut rt, key as u32, 0, "");
+        }
+        sess.handle_ov_key(&mut rt, 96, 0, "");
+        rt.appearance.one_key_trigger = "`".into();
+        let enter = sess.handle_ov_key(&mut rt, KEY_RETURN, 0, "");
+        assert!(enter.handled && enter.composing_text.is_empty());
+        assert_eq!(enter.committed_text, "\u{4f60}");
+        assert!(sess.handle_ov_key(&mut rt, 96, 0, "").candidate_visible);
+        rt.appearance.one_key_trigger = "msctrl".into();
+        let literal = sess.handle_ov_key(&mut rt, 96, 0, "");
+        assert!(!literal.candidate_visible);
+        assert_eq!(literal.committed_text, "`");
+
         // 5. Offline OneKey (opt-in via OneKeyTriggerKey=`): zero ROC/NTD dates/currency, Hong Kong DD/MM/YYYY + 港幣, double-backtick, calculator, Unicode, reverse lookup
         fs::write(
             user_dir.join("com.keykeywin.KeyKey.plist"),
