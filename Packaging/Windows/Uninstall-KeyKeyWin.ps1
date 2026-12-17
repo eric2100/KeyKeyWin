@@ -1,6 +1,8 @@
 <#
 .SYNOPSIS
     Unregisters and removes KeyKey for Windows 11 (TSF).
+.PARAMETER CleanupPendingDir
+    Retry one quarantine after applications release the files, without uninstalling again.
 #>
 [CmdletBinding()]
 param(
@@ -11,10 +13,36 @@ param(
     [switch]$SkipLanguageListUpdate,
     [switch]$RemoveUserData,
     [string]$QuietSelfExe = "",
-    [string]$QuarantineRoot = ""
+    [string]$QuarantineRoot = "",
+    [ValidateNotNullOrEmpty()][string]$CleanupPendingDir
 )
 
 $ErrorActionPreference = "Stop"
+
+if ($PSBoundParameters.ContainsKey('CleanupPendingDir')) {
+    if ($PSBoundParameters.Count -ne 1) { throw 'Use -CleanupPendingDir on its own.' }
+    $dir = Get-Item -LiteralPath $CleanupPendingDir -Force
+    if ($dir -isnot [IO.DirectoryInfo] -or $dir.Name -notmatch '^KeyKeyWin-PendingDelete-[0-9a-f]{32}$') {
+        throw 'Expected a KeyKey quarantine directory.'
+    }
+    for ($ancestor = $dir; $ancestor; $ancestor = $ancestor.Parent) {
+        if ($ancestor.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Refusing a reparse point.' }
+    }
+    $items = @(Get-ChildItem -LiteralPath $dir.FullName -Force)
+    foreach ($item in $items) {
+        if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+            $item.Name -notmatch '^locked-[0-9]+-.+\.pending$') {
+            throw 'Unexpected entry in quarantine. No files removed.'
+        }
+    }
+    foreach ($item in $items) {
+        try { [IO.File]::Delete($item.FullName) }
+        catch { Write-Warning "Could not remove $($item.FullName): $_" }
+    }
+    # Fail if a file remains or a new entry appeared.
+    [IO.Directory]::Delete($dir.FullName, $false)
+    return
+}
 
 $tipClsid = "{B87C6A12-3D49-4B7E-9A51-7F2B4E91C101}"
 $tipProfileGuid = "{B87C6A12-3D49-4B7E-9A51-7F2B4E91C102}"
@@ -1523,6 +1551,19 @@ $effectiveQuarantineRoot = if (-not [string]::IsNullOrWhiteSpace($QuarantineRoot
     Join-Path $env:SystemRoot "Temp"
 }
 Clear-StaleKeyKeyPendingDeleteDirs -BaseDir $effectiveQuarantineRoot
+
+# A mapped DLL can only be renamed within its volume. Keep the stale-directory
+# sweep above scoped to the configured root, never the installation parent.
+if ([string]::IsNullOrWhiteSpace($QuarantineRoot)) {
+    $parent = [IO.Directory]::GetParent([IO.Path]::GetFullPath($InstallDir).TrimEnd('\'))
+    if ($parent -and $parent.Root.Name -match '^[A-Za-z]:' -and
+        $parent.Root.Name -ne [IO.Path]::GetPathRoot($effectiveQuarantineRoot)) {
+        $drive = [IO.DriveInfo]::new($parent.Root.Name)
+        if ($drive.DriveType -eq [IO.DriveType]::Fixed -and $drive.DriveFormat -eq 'NTFS') {
+            $effectiveQuarantineRoot = $parent.FullName
+        }
+    }
+}
 
 $treeResult = Remove-KeyKeyInstallTree `
     -TargetInstallDir $InstallDir `

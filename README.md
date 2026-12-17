@@ -188,6 +188,7 @@ Every screenshot below is captured directly from KeyKeyWin's production **Direct
 | `Ctrl + Alt + G` | Repeat last committed text |
 | `Ctrl + 9` | Open inline **Evaluator** calculator |
 | `` ` `` *(opt-in)* | Optional **One-Key** menu *(disabled by default so backtick never interferes with coding or Markdown)* |
+| Backtick then comma *(opt-in)* | In Preferences, choose **Microsoft Bopomofo punctuation** under One-Key. Type a completed SmartMandarin syllable, then backtick and comma to insert **，** at the cursor without committing the buffer. Esc cancels the prefix. Down before a bracket selects an alternate quote. **Bopomofo punctuation + Ctrl** also enables shortcuts such as Ctrl+period for **。**. |
 
 ---
 
@@ -349,3 +350,22 @@ KeyKeyWin is shared openly under the MIT License in the hope that it serves user
 **MIT License** (see [`LICENSE.txt`](LICENSE.txt)). All KeyKeyWin source code is MIT-licensed, and all cooked lexicon inputs use strictly permissive plain-text datasets (`MIT`, `CC0-1.0`, `CC-BY-4.0`, `Apache-2.0`; zero `BSD-3-Clause`); see [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) for complete upstream attributions and SHA-256 commit pins.
 
 <sub>KeyKeyWin is an independent clean-room open-source project and is not affiliated with, endorsed by, or sponsored by Yahoo.</sub>
+
+
+### Retry cleanup after uninstalling on Windows
+
+If a running application still maps a KeyKey DLL, Windows can delay its deletion.
+For installations on another fixed NTFS drive, the uninstaller tries to move
+in-use files to a protected folder beside the installation so the original
+directory can be removed. An explicit quarantine root takes precedence.
+
+After the applications release the files, run the following from a separate
+copy of the Windows package in an elevated PowerShell session. Replace the
+example path with the exact directory reported by the uninstaller.
+
+```powershell
+.\Uninstall-KeyKeyWin.ps1 -CleanupPendingDir 'D:\Apps\KeyKeyWin-PendingDelete-0123456789abcdef0123456789abcdef'
+```
+
+This retries only the pending files. It leaves running applications, input
+profiles and newer installations alone. A file still in use can be retried later.
